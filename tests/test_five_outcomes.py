@@ -71,7 +71,12 @@ def test_new_positive_requires_points_and_negative_note(tmp_path,monkeypatch):
             assert accepted["schede"][0]["punteggio"] is None
             unmotivated=_edit(ordinary,{"STATUS":status})
             pending=_preview(client,[("esito_senza_motivo.pdf",unmotivated)])
-            assert pending["riepilogo"]["da_verificare"]==1,pending
+            if status == CURRENT[2]:
+                # La causale specifica sul requisito dell'ente è già motivazione.
+                assert pending["riepilogo"]["regolare"]==1,pending
+                assert pending["schede"][0]["decisione"]=="escluso"
+            else:
+                assert pending["riepilogo"]["da_verificare"]==1,pending
 
 
 def test_legacy_statuses_remain_readable(tmp_path,monkeypatch):
