@@ -48,6 +48,13 @@ ESITI_STORICI_ESCLUSI = (
     "CANDIDATO CON TITOLO DI STUDIO RICHIESTO PER L'ACCESSO MANCANTE",
     "CANDIDATO CON TITOLO DI STUDIO RICHIESTO PER L'ACCESSO NON PERTINENTE",
 )
+# L'esito sul requisito dell'ente costituisce già una causale specifica
+# selezionata dalla Commissione: non richiede una seconda motivazione.
+# Manteniamo la stessa regola per la dicitura equivalente delle schede storiche.
+ESITI_ESCLUSI_SENZA_NOTA = (
+    "CANDIDATO NON AMMISSIBILE - REQUISITO ENTE NON SODDISFATTO",
+    "CANDIDATO CON REQUISITO ENTE DI APPARTENENZA MANCANTE",
+)
 ESITI_IDONEI += ESITI_STORICI_IDONEI
 ESITI_NON_IDONEI += ESITI_STORICI_NON_IDONEI
 ESITI_ESCLUSI += ESITI_STORICI_ESCLUSI
@@ -210,7 +217,8 @@ def evaluate_pdf(contents: bytes, expected_code: str, candidates: list[dict],
         esito_negativo = result["esito"] in (ESITI_NON_IDONEI + ESITI_ESCLUSI)
         if esito_negativo:
             result["decisione"] = classify_esito(result["esito"])
-            if not result["note"]:
+            if (not result["note"] and
+                    result["esito"] not in ESITI_ESCLUSI_SENZA_NOTA):
                 raise ValueError("Motivazione della non idoneità o esclusione obbligatoria")
             # Le decisioni negative non ricevono un punteggio fittizio (0).
             # Il PDF resta acquisibile anche senza campi numerici leggibili.
