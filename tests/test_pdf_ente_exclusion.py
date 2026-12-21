@@ -56,7 +56,10 @@ def test_ente_requirement_exclusion_needs_no_duplicate_note(tmp_path, monkeypatc
             assert row["totale_calcolato"] is None
             assert row["note"] == ""
 
-        row = stored[cases[2][2]]
+        # Le schede non acquisite conservano il PDF, ma non registrano l'esito
+        # come decisione acquisita: il campo esito resta vuoto e la decisione è da verificare.
+        row = stored[""]
         assert row["stato"] == "Da verificare"
-        assert row["decisione"] == "escluso"
+        assert row["decisione"] == "da_verificare"
         assert row["totale_calcolato"] is None
+        assert row["note"] == ""
