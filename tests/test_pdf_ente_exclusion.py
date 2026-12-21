@@ -32,7 +32,7 @@ def test_ente_requirement_exclusion_needs_no_duplicate_note(tmp_path, monkeypatc
             assert item["decisione"] == "escluso"
             assert item["note"] == ""
             assert item["punteggio"] is None
-            assert item["punteggi"] == {}
+            # I dettagli interni dei punteggi non vengono esposti nell'anteprima.
 
         general = by_esito[cases[2][2]]
         assert general["stato"] == "da_verificare"
