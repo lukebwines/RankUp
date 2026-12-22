@@ -7,7 +7,7 @@ from occupazione_pdf import draw_occupazione_warning
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor, white, black
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject
+from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject, NumberObject
 from professional import STATUSES
 from score_rules import indicator_limit, area_limit, total_limit, fixed_value
 
@@ -29,7 +29,7 @@ def _add_total_calculation(content: bytes) -> bytes:
     refs = {str(ref.get_object().get("/T", "")): ref for ref in form["/Fields"]}
     if "NOTE-COMM" not in refs:
         raise ValueError("Campo note della Commissione non presente")
-    refs["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = 4000
+    refs["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = NumberObject(4000)
     names = [f"P{i:02d}" for i in range(1, 14)]
     if any(key not in refs for key in names) or "TOT" not in refs:
         raise ValueError("Campi di valutazione ordinaria incompleti")
