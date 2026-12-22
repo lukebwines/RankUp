@@ -10,6 +10,7 @@ import json
 import re
 from decimal import Decimal
 from xml.sax.saxutils import escape
+from pdf_import import ESITI_ESCLUSI_SENZA_NOTA
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer, CondPageBreak
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -51,6 +52,16 @@ def build_graduatoria(db, bando_id: int, cds: str, sede: str) -> dict:
             ORDER BY c.id_pica,c.id
         """,(job["id"],))]
         result["totale_candidature"]+=len(candidates)
+        for c in candidates:
+            c["causale_autosufficiente"] = (
+                c["decisione"] == "escluso"
+                and c["esito"] in ESITI_ESCLUSI_SENZA_NOTA
+            )
+            # La motivazione è già riportata nell'esito del PDF: non
+            # inventiamo né sovrascriviamo una nota della Commissione.
+            c["motivazione_visibile"] = (
+                c["note"] or (c["esito"] if c["causale_autosufficiente"] else "")
+            )
         warnings=[]
         excluded_count=0
         if not candidates:
@@ -65,7 +76,7 @@ def build_graduatoria(db, bando_id: int, cds: str, sede: str) -> dict:
                 warnings.append("Punteggio mancante: ID PICA "+str(c["id_pica"]))
             elif c["decisione"] not in ("idoneo","non_idoneo","escluso"):
                 warnings.append("Esito non riconosciuto: ID PICA "+str(c["id_pica"]))
-            elif c["decisione"] in ("non_idoneo","escluso") and not str(c["note"] or "").strip():
+            elif c["decisione"] in ("non_idoneo","escluso") and not str(c["motivazione_visibile"] or "").strip():
                 warnings.append("Motivazione mancante: ID PICA "+str(c["id_pica"]))
         eligible=[c for c in candidates if c["decisione"]=="idoneo" and c["totale_calcolato"] is not None]
         eligible.sort(key=lambda c:(-_score(c["totale_calcolato"]),str(c["id_pica"])))
@@ -354,7 +365,7 @@ def render_graduatoria_pdf(code: str, data: dict, general: bool=False,
                        cell(row["punteggio"] if row["punteggio"] is not None else "non attribuito"),
                        cell(row["esito"])]
                 if not general:
-                    cells.append(cell(row["note"] or "—"))
+                    cells.append(cell(row["motivazione_visibile"] or "—"))
                 rows.append(cells)
             if len(rows)==1:
                 empty=[p("-"),p("Nessuna candidatura"),p("-"),p("-")]
