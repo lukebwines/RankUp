@@ -81,6 +81,9 @@ def _calculations(content: bytes) -> bytes:
         raise ValueError("Campi PDF non generati")
     form = acro.get_object()
     names = {str(ref.get_object().get("/T", "")): ref for ref in form["/Fields"]}
+    if "NOTE-COMM" not in names:
+        raise ValueError("Campo note della Commissione non presente")
+    names["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = 4000
     # ReportLab serializza le coppie opzione in ordine inverso rispetto
     # al modello ufficiale: il visualizzatore mostrava "0.5" due volte
     # invece di "Tutor dedicato" e "Guida/supervisione tirocinio".
