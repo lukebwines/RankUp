@@ -49,7 +49,7 @@ from title_date_check import check_three_years
 from pdf_import import (
     evaluate_pdf, MAX_PDF_BYTES, MAX_BATCH_BYTES, MAX_BATCH_FILES,
     classify_esito, ESITI_IDONEI, ESITI_NON_IDONEI, ESITI_ESCLUSI,
-    visible_rankup_ids,
+    ESITI_ESCLUSI_SENZA_NOTA, visible_rankup_ids,
 )
 from commissioni import MAX_COMMISSION_FILE, parse_commissioni, make_commission_template
 from commission_match import commission_index, resolve_commission, course_key, seat_key
@@ -211,6 +211,12 @@ def _refresh_application_data(db: sqlite3.Connection) -> None:
     if legacy:
         now=datetime.now(timezone.utc).isoformat(timespec="microseconds")
         for old in legacy:
+            # La causale nel campo STATUS è già motivazione completa:
+            # non regredire un'esclusione valida per assenza di NOTE-COMM.
+            if (old["decisione"] == "escluso"
+                    and old["esito"] in ESITI_ESCLUSI_SENZA_NOTA
+                    and not str(old["note"] or "").strip()):
+                continue
             prior=dict(old)
             reason=(
                 "Riesame di compatibilità: valutazione acquisita in una versione precedente "
@@ -238,6 +244,113 @@ def _refresh_application_data(db: sqlite3.Connection) -> None:
                     json.dumps(updated,ensure_ascii=False),
                     "migrazione-applicativa",now
                 ))
+
+
+def _rivalida_esclusioni_archiviate() -> None:
+    """Recupera solo PDF originali già archiviati con una causale autosufficiente.
+
+    Compatibilità non distruttiva dopo l'aggiornamento delle regole. Non
+    interpreta testo appiattito, non prende decisioni da un punteggio, non
+    interviene su graduatorie chiuse né sovrascrive valutazioni attive.
+    Ogni modifica mantiene il PDF originale e registra prima/dopo.
+    """
+    with connect() as db:
+        records=db.execute("""
+            SELECT v.*,b.codice AS codice_bando,i.cds,i.sede
+            FROM valutazioni_pdf v
+            JOIN bandi b ON b.id=v.bando_id
+            JOIN candidature c ON c.id=v.candidatura_id AND c.bando_id=v.bando_id
+            JOIN incarichi i ON i.id=c.incarico_id
+            WHERE v.stato='Da verificare' AND v.attiva=0
+              AND v.metodo='automatico' AND c.stato='Attiva'
+              AND b.stato<>'Archiviato'
+              AND TRIM(v.note)='' AND v.totale_calcolato IS NULL
+            ORDER BY v.id
+        """).fetchall()
+        candidates_by_bando={}
+        for item in records:
+            bando_id=item["bando_id"]
+            candidature_id=item["candidatura_id"]
+            # Non modificare atti già formalizzati o valutazioni correnti.
+            closed=db.execute("""
+                SELECT g.id FROM graduatorie_cds g
+                LEFT JOIN graduatorie_cds_riaperte r ON r.graduatoria_id=g.id
+                WHERE g.bando_id=? AND g.cds=? AND g.sede=?
+                  AND r.graduatoria_id IS NULL
+            """,(bando_id,item["cds"],item["sede"])).fetchone()
+            active=db.execute("""
+                SELECT id FROM valutazioni_pdf
+                WHERE bando_id=? AND candidatura_id=?
+                  AND stato='Acquisita' AND attiva=1
+            """,(bando_id,candidature_id)).fetchone()
+            if closed or active:
+                continue
+            safe_dir=(SOURCES/item["codice_bando"]/"schede_restituite").resolve()
+            original=(BASE/item["percorso"]).resolve()
+            if not original.is_relative_to(safe_dir):
+                continue
+            try:
+                if not original.is_file() or original.stat().st_size>MAX_PDF_BYTES:
+                    continue
+                payload=original.read_bytes()
+            except OSError:
+                continue
+            if hashlib.sha256(payload).hexdigest()!=item["sha256"]:
+                continue
+            if bando_id not in candidates_by_bando:
+                candidates_by_bando[bando_id]=[dict(r) for r in db.execute("""
+                    SELECT c.id,c.id_pica,c.nome,c.cognome,c.codice_fiscale,c.stato,
+                           i.key,i.cds,i.sede,i.insegnamento,i.modulo,
+                           CASE WHEN UPPER(TRIM(i.ssd)) IN ('','ND','N-D','NON-INDICATO')
+                             THEN NULL
+                             WHEN UPPER(TRIM(i.ssd))='NN' THEN COALESCE(nn.modello,'ordinario')
+                             ELSE COALESCE(cl.tipo,'ordinario') END AS modello
+                    FROM candidature c JOIN incarichi i ON i.id=c.incarico_id
+                    LEFT JOIN ssd_classificazioni cl ON cl.ssd=UPPER(TRIM(i.ssd))
+                    LEFT JOIN incarichi_modelli_scheda nn ON nn.incarico_id=i.id
+                    WHERE c.bando_id=?
+                """,(bando_id,)).fetchall()]
+            checked=evaluate_pdf(payload,item["codice_bando"],
+                                 candidates_by_bando[bando_id],
+                                 {"hashes":set(),"active":{}})
+            if (checked["stato"]!="regolare"
+                    or checked["candidatura_id"]!=candidature_id
+                    or checked["sha256"]!=item["sha256"]
+                    or checked["esito"] not in ESITI_ESCLUSI_SENZA_NOTA
+                    or checked["note"] or checked["decisione"]!="escluso"
+                    or checked["punteggio"] is not None):
+                continue
+            old=dict(item)
+            latest=db.execute("""
+                SELECT MAX(versione) FROM valutazioni_pdf
+                WHERE bando_id=? AND candidatura_id=? AND stato='Acquisita'
+            """,(bando_id,candidature_id)).fetchone()[0]
+            version=item["versione"] if item["versione"]>0 else (latest or 0)+1
+            now=datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            changed=db.execute("""
+                UPDATE valutazioni_pdf SET stato='Acquisita',attiva=1,versione=?,
+                    punteggi_json='{}',totale_calcolato=NULL,totale_pdf='',
+                    esito=?,note='',decisione='escluso',
+                    motivo='Rivalidazione della causale esplicita dal PDF originale',
+                    confermata_da=COALESCE(NULLIF(confermata_da,''),'migrazione-applicativa'),
+                    confermata_il=COALESCE(NULLIF(confermata_il,''),?)
+                WHERE id=? AND bando_id=? AND stato='Da verificare' AND attiva=0
+            """,(version,checked["esito"],now,item["id"],bando_id))
+            if changed.rowcount!=1:
+                continue
+            updated=dict(db.execute("SELECT * FROM valutazioni_pdf WHERE id=?",
+                                    (item["id"],)).fetchone())
+            db.execute("""
+                INSERT INTO valutazioni_pdf_eventi
+                    (bando_id,valutazione_pdf_id,candidatura_id,azione,
+                     precedente_json,successivo_json,autore,quando)
+                VALUES(?,?,?,?,?,?,?,?)
+            """,(bando_id,item["id"],candidature_id,
+                 "Rivalidazione esclusione con causale sufficiente",
+                 json.dumps(old,ensure_ascii=False),
+                 json.dumps(updated,ensure_ascii=False),
+                 "migrazione-applicativa",now))
+        db.commit()
 
 
 def initialize() -> None:
@@ -1049,7 +1162,8 @@ with audit_connect() as audit_db:
 
 backfill_ssd_from_saved_pica()
 backfill_incarichi_metadata()
-app = FastAPI(title="RankUp", version="1.0.53", docs_url=None, redoc_url=None)
+_rivalida_esclusioni_archiviate()
+app = FastAPI(title="RankUp", version="1.0.54", docs_url=None, redoc_url=None)
 AUTH = Authentication(BASE)
 if AUTH.recovery_issued:
     try:
@@ -1887,7 +2001,7 @@ def health():
             raise sqlite3.DatabaseError("Schema RankUP non inizializzato")
     except (sqlite3.Error, OSError):
         raise HTTPException(status_code=503, detail="Database RankUP non disponibile")
-    return {"status": "ok", "version": "1.0.53", "schema_version": SCHEMA_VERSION}
+    return {"status": "ok", "version": "1.0.54", "schema_version": SCHEMA_VERSION}
 
 
 class NuovoBandoInput(BaseModel):
@@ -5041,7 +5155,8 @@ def _acquisisci_valutazione_manuale(code: str,pdf_id: int, body: ValutazioneManu
         fail("Selezionare un esito previsto dalle schede RankUp")
     nota=body.nota_commissione.strip()
     if decisione in ("non_idoneo","escluso"):
-        if not nota:fail("Riportare la motivazione effettiva della commissione")
+        if not nota and body.esito not in ESITI_ESCLUSI_SENZA_NOTA:
+            fail("Riportare la motivazione effettiva della commissione")
         if body.punteggio is not None:
             fail("Per non idoneo o escluso il punteggio deve rimanere non attribuito")
         total=None
@@ -5204,8 +5319,10 @@ def _convalida_dati_proposta(body: ValutazioneManuale) -> tuple[float | None,str
     except ValueError:
         fail("Esito della commissione non riconosciuto")
     if decisione in ("non_idoneo","escluso"):
-        if not body.nota_commissione.strip() or body.punteggio is not None:
-            fail("Esito negativo: nota obbligatoria, punteggio non attribuito")
+        if body.punteggio is not None:
+            fail("Esito negativo: punteggio non attribuito")
+        if not body.nota_commissione.strip() and body.esito not in ESITI_ESCLUSI_SENZA_NOTA:
+            fail("Esito negativo: nota della Commissione obbligatoria")
         return None,decisione
     score=body.punteggio
     if (score is None or not score.is_finite() or score<0 or score>60
@@ -5503,6 +5620,8 @@ def stato_valutazioni(code: str,cds: str="",sede: str=""):
             and item["stato"]=="Acquisita" and item["attiva"]==1)
         item["punteggio_rilevato"]=None
         item["manuale_possibile"]=False
+        item["causale_autosufficiente"]=(item["decisione"]=="escluso"
+                                        and item["esito"] in ESITI_ESCLUSI_SENZA_NOTA)
         item["rankup_id_visibile"]=""
         item["rankup_id_verificato"]=False
         if item["stato"]=="Da verificare":
@@ -5594,7 +5713,7 @@ def _graduatoria_status(db, bando_id: int, cds: str, sede: str) -> dict:
         and not c.get("verifica_parita")
         and c["decisione"] in ("idoneo", "non_idoneo", "escluso")
         and (c["decisione"] != "idoneo" or c["punteggio"] is not None)
-        and (c["decisione"] == "idoneo" or bool(str(c.get("note") or "").strip()))
+        and (c["decisione"] == "idoneo" or bool(str(c.get("motivazione_visibile") or "").strip()))
     )
     ranked["schede_da_risolvere"] = ranked["totale_candidature"] - ranked["schede_validate"]
     ranked["verbale_generabile"] = (
