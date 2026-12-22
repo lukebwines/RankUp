@@ -14,7 +14,7 @@ from score_rules import (
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor, white, black
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject
+from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject, NumberObject
 
 W, H = A4
 MAGENTA = HexColor("#e500a6")
@@ -81,6 +81,9 @@ def _calculations(content: bytes) -> bytes:
         raise ValueError("Campi PDF non generati")
     form = acro.get_object()
     names = {str(ref.get_object().get("/T", "")): ref for ref in form["/Fields"]}
+    if "NOTE-COMM" not in names:
+        raise ValueError("Campo note della Commissione non presente")
+    names["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = NumberObject(4000)
     # ReportLab serializza le coppie opzione in ordine inverso rispetto
     # al modello ufficiale: il visualizzatore mostrava "0.5" due volte
     # invece di "Tutor dedicato" e "Guida/supervisione tirocinio".
@@ -165,7 +168,7 @@ def make_professional(record: dict) -> bytes:
             txt(x, top + i * leading, line, size, color=color)
 
     def field(name, x, top, width, height, value, readonly=True,
-              fontsize=8, background=GRAY, multiline=False):
+              fontsize=8, background=GRAY, multiline=False, maxlen=100):
         content = str(value or "")
         rect(x, top, width, height, background)
         flags = "readOnly" if readonly else ("multiline" if multiline else "")
@@ -173,7 +176,7 @@ def make_professional(record: dict) -> bytes:
             name=name, tooltip=name, x=x+2, y=H-top-height+1.5,
             width=width-4, height=height-3, value=content,
             fontSize=fontsize, textColor=INK, fillColor=background,
-            borderWidth=0, fieldFlags=flags,
+            borderWidth=0, fieldFlags=flags, maxlen=maxlen,
         )
 
     def choice(name, x, top, width, height, options):
@@ -347,7 +350,7 @@ def make_professional(record: dict) -> bytes:
     txt(53, 650, "Note commissione / Esito:", 7.5, True)
     choice("STATUS", 210, 651, 340, 17, STATUSES)
     field("NOTE-COMM", 53, 673, 497, 49, "", readonly=False,
-          fontsize=8, background=GRAY, multiline=True)
+          fontsize=8, background=GRAY, multiline=True, maxlen=4000)
     txt(53, 731, "La Commissione:", 7.5, True)
     rect(53, 742, 497, 15, PALE)
     txt(56, 744, "Presidente:", 7.3, True)

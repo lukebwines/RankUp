@@ -7,7 +7,7 @@ from occupazione_pdf import draw_occupazione_warning
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor, white, black
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject
+from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject, NumberObject
 from professional import STATUSES
 from score_rules import indicator_limit, area_limit, total_limit, fixed_value
 
@@ -27,6 +27,9 @@ def _add_total_calculation(content: bytes) -> bytes:
         raise ValueError("Campi PDF AcroForm non presenti")
     form = acroform.get_object()
     refs = {str(ref.get_object().get("/T", "")): ref for ref in form["/Fields"]}
+    if "NOTE-COMM" not in refs:
+        raise ValueError("Campo note della Commissione non presente")
+    refs["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = NumberObject(4000)
     names = [f"P{i:02d}" for i in range(1, 14)]
     if any(key not in refs for key in names) or "TOT" not in refs:
         raise ValueError("Campi di valutazione ordinaria incompleti")
@@ -79,14 +82,14 @@ def make_english(record: dict) -> bytes:
             text(x, top+j*leading, value, size, color=color)
 
     def field(name, x, top, width, height, value="", *,
-              readonly=True, fontsize=8, background=GRAY, multiline=False):
+              readonly=True, fontsize=8, background=GRAY, multiline=False, maxlen=100):
         rect(x, top, width, height, background)
         content = str(value if value is not None else "")
         flags = "readOnly" if readonly else ("multiline" if multiline else "")
         form.textfield(name=name, tooltip=name, x=x+2, y=H-top-height+1.5,
                        width=width-4, height=height-3, value=content,
                        fontSize=fontsize, fillColor=background, textColor=INK,
-                       borderWidth=0, fieldFlags=flags)
+                       borderWidth=0, fieldFlags=flags, maxlen=maxlen)
 
     def choice(name, x, top, width, height, maximum):
         # Il modello ufficiale attribuisce valori fissi a Dottorato (3)
@@ -242,7 +245,7 @@ def make_english(record: dict) -> bytes:
                 fieldFlags="combo",fontSize=7.1,fillColor=white,textColor=black,
                 borderColor=HexColor("#a9bacc"),borderWidth=.3)
     field("NOTE-COMM",53,682,497,40,"",readonly=False,
-          fontsize=8,background=GRAY,multiline=True)
+          fontsize=8,background=GRAY,multiline=True,maxlen=4000)
     text(53,730,"La Commissione:",7.5,True)
     rect(53,741,497,15,PALE)
     text(56,743,"Presidente:",7.3,True)
