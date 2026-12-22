@@ -663,3 +663,18 @@ def _complete_operator_onboarding(client,username,temporary_password):
     assert logged.status_code==200,logged.text
     assert logged.json()["password_change_required"] is False
     return personal_password
+
+def test_commission_note_fields_allow_4000_multiline_characters(tmp_path,monkeypatch):
+    """I tre modelli devono consentire note estese, non il default PDF di 100 caratteri."""
+    _,_,sheets=_setup(tmp_path,monkeypatch)
+    long_note=("Motivazione articolata della Commissione. " * 20).strip()
+    assert len(long_note)>400
+    for name,pdf_data in sheets.items():
+        fields=PdfReader(BytesIO(pdf_data)).get_fields() or {}
+        note=fields["NOTE-COMM"]
+        assert note.get("/MaxLen")==4000,(name,note)
+        assert int(note.get("/Ff",0)) & 4096,(name,note)
+        edited=_edit(pdf_data,{"NOTE-COMM":long_note})
+        roundtrip=PdfReader(BytesIO(edited)).get_fields() or {}
+        assert roundtrip["NOTE-COMM"].get("/V")==long_note,(name,roundtrip["NOTE-COMM"])
+        assert roundtrip["NOTE-COMM"].get("/MaxLen")==4000,(name,roundtrip["NOTE-COMM"])
