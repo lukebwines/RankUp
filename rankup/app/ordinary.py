@@ -107,14 +107,14 @@ def make_ordinary(record: dict) -> bytes:
             text(x, top+j*leading, value, size, color=color)
 
     def field(name, x, top, width, height, value="", *,
-              readonly=True, fontsize=8, background=GRAY, multiline=False):
+              readonly=True, fontsize=8, background=GRAY, multiline=False, maxlen=100):
         rect(x, top, width, height, background)
         content = str(value if value is not None else "")
         flags = "readOnly" if readonly else ("multiline" if multiline else "")
         form.textfield(name=name, tooltip=name, x=x+2, y=H-top-height+1.5,
                        width=width-4, height=height-3, value=content,
                        fontSize=fontsize, fillColor=background, textColor=INK,
-                       borderWidth=0, fieldFlags=flags)
+                       borderWidth=0, fieldFlags=flags, maxlen=maxlen)
 
     def choice(name, x, top, width, height, maximum):
         vals = (
@@ -296,7 +296,7 @@ def make_ordinary(record: dict) -> bytes:
                 fillColor=white,textColor=black,
                 borderColor=HexColor("#a9bacc"),borderWidth=.3)
     field("NOTE-COMM",53,682,497,40,"",readonly=False,
-          fontsize=8,background=GRAY,multiline=True)
+          fontsize=8,background=GRAY,multiline=True,maxlen=4000)
 
     text(53,730,"La Commissione:",7.5,True)
     rect(53,741,497,15,PALE)
