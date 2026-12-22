@@ -49,7 +49,7 @@ from title_date_check import check_three_years
 from pdf_import import (
     evaluate_pdf, MAX_PDF_BYTES, MAX_BATCH_BYTES, MAX_BATCH_FILES,
     classify_esito, ESITI_IDONEI, ESITI_NON_IDONEI, ESITI_ESCLUSI,
-    visible_rankup_ids,
+    ESITI_ESCLUSI_SENZA_NOTA, visible_rankup_ids,
 )
 from commissioni import MAX_COMMISSION_FILE, parse_commissioni, make_commission_template
 from commission_match import commission_index, resolve_commission, course_key, seat_key
@@ -211,6 +211,12 @@ def _refresh_application_data(db: sqlite3.Connection) -> None:
     if legacy:
         now=datetime.now(timezone.utc).isoformat(timespec="microseconds")
         for old in legacy:
+            # La causale nel campo STATUS è già motivazione completa:
+            # non regredire un'esclusione valida per assenza di NOTE-COMM.
+            if (old["decisione"] == "escluso"
+                    and old["esito"] in ESITI_ESCLUSI_SENZA_NOTA
+                    and not str(old["note"] or "").strip()):
+                continue
             prior=dict(old)
             reason=(
                 "Riesame di compatibilità: valutazione acquisita in una versione precedente "
@@ -5041,7 +5047,8 @@ def _acquisisci_valutazione_manuale(code: str,pdf_id: int, body: ValutazioneManu
         fail("Selezionare un esito previsto dalle schede RankUp")
     nota=body.nota_commissione.strip()
     if decisione in ("non_idoneo","escluso"):
-        if not nota:fail("Riportare la motivazione effettiva della commissione")
+        if not nota and body.esito not in ESITI_ESCLUSI_SENZA_NOTA:
+            fail("Riportare la motivazione effettiva della commissione")
         if body.punteggio is not None:
             fail("Per non idoneo o escluso il punteggio deve rimanere non attribuito")
         total=None
@@ -5204,8 +5211,10 @@ def _convalida_dati_proposta(body: ValutazioneManuale) -> tuple[float | None,str
     except ValueError:
         fail("Esito della commissione non riconosciuto")
     if decisione in ("non_idoneo","escluso"):
-        if not body.nota_commissione.strip() or body.punteggio is not None:
-            fail("Esito negativo: nota obbligatoria, punteggio non attribuito")
+        if body.punteggio is not None:
+            fail("Esito negativo: punteggio non attribuito")
+        if not body.nota_commissione.strip() and body.esito not in ESITI_ESCLUSI_SENZA_NOTA:
+            fail("Esito negativo: nota della Commissione obbligatoria")
         return None,decisione
     score=body.punteggio
     if (score is None or not score.is_finite() or score<0 or score>60
@@ -5503,6 +5512,8 @@ def stato_valutazioni(code: str,cds: str="",sede: str=""):
             and item["stato"]=="Acquisita" and item["attiva"]==1)
         item["punteggio_rilevato"]=None
         item["manuale_possibile"]=False
+        item["causale_autosufficiente"]=(item["decisione"]=="escluso"
+                                        and item["esito"] in ESITI_ESCLUSI_SENZA_NOTA)
         item["rankup_id_visibile"]=""
         item["rankup_id_verificato"]=False
         if item["stato"]=="Da verificare":
@@ -5594,7 +5605,7 @@ def _graduatoria_status(db, bando_id: int, cds: str, sede: str) -> dict:
         and not c.get("verifica_parita")
         and c["decisione"] in ("idoneo", "non_idoneo", "escluso")
         and (c["decisione"] != "idoneo" or c["punteggio"] is not None)
-        and (c["decisione"] == "idoneo" or bool(str(c.get("note") or "").strip()))
+        and (c["decisione"] == "idoneo" or bool(str(c.get("motivazione_visibile") or "").strip()))
     )
     ranked["schede_da_risolvere"] = ranked["totale_candidature"] - ranked["schede_validate"]
     ranked["verbale_generabile"] = (
