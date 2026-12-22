@@ -264,8 +264,7 @@ def _rivalida_esclusioni_archiviate() -> None:
             WHERE v.stato='Da verificare' AND v.attiva=0
               AND v.metodo='automatico' AND c.stato='Attiva'
               AND b.stato<>'Archiviato'
-              AND (v.motivo LIKE 'Motivazione della non idoneit%'
-                   OR v.motivo LIKE 'Riesame di compatibilit%')
+              AND TRIM(v.note)='' AND v.totale_calcolato IS NULL
             ORDER BY v.id
         """).fetchall()
         candidates_by_bando={}
