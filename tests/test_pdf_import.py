@@ -35,6 +35,14 @@ def _edit(data: bytes, updates: dict[str,str]) -> bytes:
     return out.getvalue()
 
 
+def _acro_field(data: bytes, name: str):
+    reader=PdfReader(BytesIO(data))
+    acroform=reader.trailer["/Root"]["/AcroForm"].get_object()
+    fields={str(ref.get_object().get("/T","")):ref.get_object()
+            for ref in acroform["/Fields"]}
+    return fields[name]
+
+
 def _setup(tmp_path,monkeypatch,pica_data=None):
     monkeypatch.setenv("RANKUP_DATA_DIR",str(tmp_path))
     (tmp_path/"options.json").write_text(json.dumps({
@@ -670,11 +678,10 @@ def test_commission_note_fields_allow_4000_multiline_characters(tmp_path,monkeyp
     long_note=("Motivazione articolata della Commissione. " * 20).strip()
     assert len(long_note)>400
     for name,pdf_data in sheets.items():
-        fields=PdfReader(BytesIO(pdf_data)).get_fields() or {}
-        note=fields["NOTE-COMM"]
+        note=_acro_field(pdf_data,"NOTE-COMM")
         assert note.get("/MaxLen")==4000,(name,note)
         assert int(note.get("/Ff",0)) & 4096,(name,note)
         edited=_edit(pdf_data,{"NOTE-COMM":long_note})
-        roundtrip=PdfReader(BytesIO(edited)).get_fields() or {}
-        assert roundtrip["NOTE-COMM"].get("/V")==long_note,(name,roundtrip["NOTE-COMM"])
-        assert roundtrip["NOTE-COMM"].get("/MaxLen")==4000,(name,roundtrip["NOTE-COMM"])
+        roundtrip=_acro_field(edited,"NOTE-COMM")
+        assert roundtrip.get("/V")==long_note,(name,roundtrip)
+        assert roundtrip.get("/MaxLen")==4000,(name,roundtrip)
