@@ -365,7 +365,10 @@ def render_graduatoria_pdf(code: str, data: dict, general: bool=False,
                        cell(row["punteggio"] if row["punteggio"] is not None else "non attribuito"),
                        cell(row["esito"])]
                 if not general:
-                    cells.append(cell(row["motivazione_visibile"] or "—"))
+                    cells.append(cell(row.get("motivazione_visibile")
+                                      or row.get("note")
+                                      or (row.get("esito") if row.get("esito") in ESITI_ESCLUSI_SENZA_NOTA else "")
+                                      or "—"))
                 rows.append(cells)
             if len(rows)==1:
                 empty=[p("-"),p("Nessuna candidatura"),p("-"),p("-")]
