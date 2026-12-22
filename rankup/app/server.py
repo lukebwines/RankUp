@@ -246,6 +246,114 @@ def _refresh_application_data(db: sqlite3.Connection) -> None:
                 ))
 
 
+def _rivalida_esclusioni_archiviate() -> None:
+    """Recupera solo PDF originali già archiviati con una causale autosufficiente.
+
+    Compatibilità non distruttiva dopo l'aggiornamento delle regole. Non
+    interpreta testo appiattito, non prende decisioni da un punteggio, non
+    interviene su graduatorie chiuse né sovrascrive valutazioni attive.
+    Ogni modifica mantiene il PDF originale e registra prima/dopo.
+    """
+    with connect() as db:
+        records=db.execute("""
+            SELECT v.*,b.codice AS codice_bando,i.cds,i.sede
+            FROM valutazioni_pdf v
+            JOIN bandi b ON b.id=v.bando_id
+            JOIN candidature c ON c.id=v.candidatura_id AND c.bando_id=v.bando_id
+            JOIN incarichi i ON i.id=c.incarico_id
+            WHERE v.stato='Da verificare' AND v.attiva=0
+              AND v.metodo='automatico' AND c.stato='Attiva'
+              AND b.stato<>'Archiviato'
+              AND (v.motivo LIKE 'Motivazione della non idoneit%'
+                   OR v.motivo LIKE 'Riesame di compatibilit%')
+            ORDER BY v.id
+        """).fetchall()
+        candidates_by_bando={}
+        for item in records:
+            bando_id=item["bando_id"]
+            candidature_id=item["candidatura_id"]
+            # Non modificare atti già formalizzati o valutazioni correnti.
+            closed=db.execute("""
+                SELECT g.id FROM graduatorie_cds g
+                LEFT JOIN graduatorie_cds_riaperte r ON r.graduatoria_id=g.id
+                WHERE g.bando_id=? AND g.cds=? AND g.sede=?
+                  AND r.graduatoria_id IS NULL
+            """,(bando_id,item["cds"],item["sede"])).fetchone()
+            active=db.execute("""
+                SELECT id FROM valutazioni_pdf
+                WHERE bando_id=? AND candidatura_id=?
+                  AND stato='Acquisita' AND attiva=1
+            """,(bando_id,candidature_id)).fetchone()
+            if closed or active:
+                continue
+            safe_dir=(SOURCES/item["codice_bando"]/"schede_restituite").resolve()
+            original=(BASE/item["percorso"]).resolve()
+            if not original.is_relative_to(safe_dir):
+                continue
+            try:
+                if not original.is_file() or original.stat().st_size>MAX_PDF_BYTES:
+                    continue
+                payload=original.read_bytes()
+            except OSError:
+                continue
+            if hashlib.sha256(payload).hexdigest()!=item["sha256"]:
+                continue
+            if bando_id not in candidates_by_bando:
+                candidates_by_bando[bando_id]=[dict(r) for r in db.execute("""
+                    SELECT c.id,c.id_pica,c.nome,c.cognome,c.codice_fiscale,c.stato,
+                           i.key,i.cds,i.sede,i.insegnamento,i.modulo,
+                           CASE WHEN UPPER(TRIM(i.ssd)) IN ('','ND','N-D','NON-INDICATO')
+                             THEN NULL
+                             WHEN UPPER(TRIM(i.ssd))='NN' THEN COALESCE(nn.modello,'ordinario')
+                             ELSE COALESCE(cl.tipo,'ordinario') END AS modello
+                    FROM candidature c JOIN incarichi i ON i.id=c.incarico_id
+                    LEFT JOIN ssd_classificazioni cl ON cl.ssd=UPPER(TRIM(i.ssd))
+                    LEFT JOIN incarichi_modelli_scheda nn ON nn.incarico_id=i.id
+                    WHERE c.bando_id=?
+                """,(bando_id,)).fetchall()]
+            checked=evaluate_pdf(payload,item["codice_bando"],
+                                 candidates_by_bando[bando_id],
+                                 {"hashes":set(),"active":{}})
+            if (checked["stato"]!="regolare"
+                    or checked["candidatura_id"]!=candidature_id
+                    or checked["sha256"]!=item["sha256"]
+                    or checked["esito"] not in ESITI_ESCLUSI_SENZA_NOTA
+                    or checked["note"] or checked["decisione"]!="escluso"
+                    or checked["punteggio"] is not None):
+                continue
+            old=dict(item)
+            latest=db.execute("""
+                SELECT MAX(versione) FROM valutazioni_pdf
+                WHERE bando_id=? AND candidatura_id=? AND stato='Acquisita'
+            """,(bando_id,candidature_id)).fetchone()[0]
+            version=item["versione"] if item["versione"]>0 else (latest or 0)+1
+            now=datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            changed=db.execute("""
+                UPDATE valutazioni_pdf SET stato='Acquisita',attiva=1,versione=?,
+                    punteggi_json='{}',totale_calcolato=NULL,totale_pdf='',
+                    esito=?,note='',decisione='escluso',
+                    motivo='Rivalidazione della causale esplicita dal PDF originale',
+                    confermata_da=COALESCE(NULLIF(confermata_da,''),'migrazione-applicativa'),
+                    confermata_il=COALESCE(NULLIF(confermata_il,''),?)
+                WHERE id=? AND bando_id=? AND stato='Da verificare' AND attiva=0
+            """,(version,checked["esito"],now,item["id"],bando_id))
+            if changed.rowcount!=1:
+                continue
+            updated=dict(db.execute("SELECT * FROM valutazioni_pdf WHERE id=?",
+                                    (item["id"],)).fetchone())
+            db.execute("""
+                INSERT INTO valutazioni_pdf_eventi
+                    (bando_id,valutazione_pdf_id,candidatura_id,azione,
+                     precedente_json,successivo_json,autore,quando)
+                VALUES(?,?,?,?,?,?,?,?)
+            """,(bando_id,item["id"],candidature_id,
+                 "Rivalidazione esclusione con causale sufficiente",
+                 json.dumps(old,ensure_ascii=False),
+                 json.dumps(updated,ensure_ascii=False),
+                 "migrazione-applicativa",now))
+        db.commit()
+
+
 def initialize() -> None:
     with connect() as db:
         if not prepare_schema_upgrade(db, DB):
@@ -1055,6 +1163,7 @@ with audit_connect() as audit_db:
 
 backfill_ssd_from_saved_pica()
 backfill_incarichi_metadata()
+_rivalida_esclusioni_archiviate()
 app = FastAPI(title="RankUp", version="1.0.53", docs_url=None, redoc_url=None)
 AUTH = Authentication(BASE)
 if AUTH.recovery_issued:
