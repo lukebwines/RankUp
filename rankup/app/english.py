@@ -27,6 +27,9 @@ def _add_total_calculation(content: bytes) -> bytes:
         raise ValueError("Campi PDF AcroForm non presenti")
     form = acroform.get_object()
     refs = {str(ref.get_object().get("/T", "")): ref for ref in form["/Fields"]}
+    if "NOTE-COMM" not in refs:
+        raise ValueError("Campo note della Commissione non presente")
+    refs["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = 4000
     names = [f"P{i:02d}" for i in range(1, 14)]
     if any(key not in refs for key in names) or "TOT" not in refs:
         raise ValueError("Campi di valutazione ordinaria incompleti")
