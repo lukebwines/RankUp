@@ -2,7 +2,7 @@
 from io import BytesIO
 import zipfile
 from pypdf import PdfReader
-from test_pdf_import import _setup, _edit, _preview, _confirm, _post
+from test_pdf_import import _setup, _edit, _preview, _confirm, _post, _acro_field
 
 
 def test_english_model_and_returned_evaluation(tmp_path,monkeypatch):
@@ -26,7 +26,7 @@ def test_english_model_and_returned_evaluation(tmp_path,monkeypatch):
             if "RANKUP-MODEL" in fields:
                 english.append(data)
                 assert fields["RANKUP-MODEL"].get("/V")=="inglese"
-                note_field=fields["NOTE-COMM"]
+                note_field=_acro_field(data,"NOTE-COMM")
                 assert note_field.get("/MaxLen")==4000
                 assert int(note_field.get("/Ff",0)) & 4096
                 assert all(f"P{i:02d}" in fields for i in range(1,14))
