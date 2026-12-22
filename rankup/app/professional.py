@@ -165,7 +165,7 @@ def make_professional(record: dict) -> bytes:
             txt(x, top + i * leading, line, size, color=color)
 
     def field(name, x, top, width, height, value, readonly=True,
-              fontsize=8, background=GRAY, multiline=False):
+              fontsize=8, background=GRAY, multiline=False, maxlen=100):
         content = str(value or "")
         rect(x, top, width, height, background)
         flags = "readOnly" if readonly else ("multiline" if multiline else "")
@@ -173,7 +173,7 @@ def make_professional(record: dict) -> bytes:
             name=name, tooltip=name, x=x+2, y=H-top-height+1.5,
             width=width-4, height=height-3, value=content,
             fontSize=fontsize, textColor=INK, fillColor=background,
-            borderWidth=0, fieldFlags=flags,
+            borderWidth=0, fieldFlags=flags, maxlen=maxlen,
         )
 
     def choice(name, x, top, width, height, options):
@@ -347,7 +347,7 @@ def make_professional(record: dict) -> bytes:
     txt(53, 650, "Note commissione / Esito:", 7.5, True)
     choice("STATUS", 210, 651, 340, 17, STATUSES)
     field("NOTE-COMM", 53, 673, 497, 49, "", readonly=False,
-          fontsize=8, background=GRAY, multiline=True)
+          fontsize=8, background=GRAY, multiline=True, maxlen=4000)
     txt(53, 731, "La Commissione:", 7.5, True)
     rect(53, 742, 497, 15, PALE)
     txt(56, 744, "Presidente:", 7.3, True)
