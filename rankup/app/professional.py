@@ -14,7 +14,7 @@ from score_rules import (
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.colors import HexColor, white, black
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject
+from pypdf.generic import NameObject, DictionaryObject, TextStringObject, ArrayObject, NumberObject
 
 W, H = A4
 MAGENTA = HexColor("#e500a6")
@@ -83,7 +83,7 @@ def _calculations(content: bytes) -> bytes:
     names = {str(ref.get_object().get("/T", "")): ref for ref in form["/Fields"]}
     if "NOTE-COMM" not in names:
         raise ValueError("Campo note della Commissione non presente")
-    names["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = 4000
+    names["NOTE-COMM"].get_object()[NameObject("/MaxLen")] = NumberObject(4000)
     # ReportLab serializza le coppie opzione in ordine inverso rispetto
     # al modello ufficiale: il visualizzatore mostrava "0.5" due volte
     # invece di "Tutor dedicato" e "Guida/supervisione tirocinio".
