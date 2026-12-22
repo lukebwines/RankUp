@@ -48,11 +48,12 @@ ESITI_STORICI_ESCLUSI = (
     "CANDIDATO CON TITOLO DI STUDIO RICHIESTO PER L'ACCESSO MANCANTE",
     "CANDIDATO CON TITOLO DI STUDIO RICHIESTO PER L'ACCESSO NON PERTINENTE",
 )
-# L'esito sul requisito dell'ente costituisce già una causale specifica
-# selezionata dalla Commissione: non richiede una seconda motivazione.
-# Manteniamo la stessa regola per la dicitura equivalente delle schede storiche.
+# Le causali esplicite sui requisiti dell'ente e sui requisiti generali
+# sono già motivazioni della Commissione: non richiedono una nota duplicata.
+# L'eccezione comprende la dicitura equivalente sulle schede storiche.
 ESITI_ESCLUSI_SENZA_NOTA = (
     "CANDIDATO NON AMMISSIBILE - REQUISITO ENTE NON SODDISFATTO",
+    "CANDIDATO NON AMMISSIBILE - REQUISITI GENERALI NON SODDISFATTI",
     "CANDIDATO CON REQUISITO ENTE DI APPARTENENZA MANCANTE",
 )
 ESITI_IDONEI += ESITI_STORICI_IDONEI
