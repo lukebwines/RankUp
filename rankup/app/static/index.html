@@ -1597,7 +1597,7 @@
                     return '<tr><td>'+esc(c.posizione==null?'—':c.posizione)+'</td>'+
                       '<td>'+esc(c.id_pica)+'</td><td>'+esc(c.cognome+' '+c.nome)+'</td>'+
                       '<td>'+esc(c.punteggio==null?'Non attribuito':c.punteggio)+'</td>'+
-                      '<td>'+esc(c.esito||'Da acquisire')+'</td><td>'+esc(c.note||'—')+'</td></tr>';
+                      '<td>'+esc(c.esito||'Da acquisire')+'</td><td>'+esc(c.motivazione_visibile||'—')+'</td></tr>';
                   }).join('')+'</tbody></table></div></div>';
               }).join('')+'</details>';
             return heading+detail+'</div>';
@@ -4577,7 +4577,7 @@
           r.candidatura_stato==="Attiva" &&
           ["idoneo","non_idoneo","escluso"].includes(r.decisione) &&
           (r.decisione!=="idoneo"||r.totale_calcolato!=null) &&
-          (r.decisione==="idoneo"||!!String(r.note||"").trim());
+          (r.decisione==="idoneo"||!!String(r.note||"").trim()||!!r.causale_autosufficiente);
       }
       function schedeDaMostrare(archivio){
         // La valutazione per il verbale è quella acquisita e attiva, mai
@@ -4765,7 +4765,7 @@
               '<td>'+esc(r.decisione==="da_verificare"?"Da verificare (esito assente)":r.esito||"—")+'</td>'+
               '<td>'+esc(scoring)+'</td>'+
               '<td>'+esc(r.stato==="Da verificare"?(r.motivo||r.motivazione_tecnica):
-                 (r.note||r.motivazione_tecnica||"—"))+'</td>'+
+                 (r.note||(r.causale_autosufficiente?r.esito:"")||r.motivazione_tecnica||"—"))+'</td>'+
               '<td><div class="actions"><a href="api/bandi/'+encodeURIComponent(code)+
               '/valutazioni/'+encodeURIComponent(r.id)+
               '/documento" class="btn secondary" style="text-decoration:none">PDF</a>'+
@@ -5111,7 +5111,7 @@
             statuses.map(function(st){return '<option value="'+esc(st[0])+'">'+esc(st[1])+'</option>';}).join('')+'</select>'+
             '<div id="eval-man-score-row"><label for="eval-man-score">Punteggio complessivo deliberato (0–60, obbligatorio per idonei)</label>'+
             '<input type="number" min="0" max="60" step="0.01" id="eval-man-score" placeholder="Punteggio, non precompilato" style="display:block;width:100%;max-width:250px;padding:10px;margin:7px 0 14px;border:1px solid #c5d4e3;border-radius:8px"></div>'+
-            '<label for="eval-man-note">Motivazione della commissione (obbligatoria per non idonei ed esclusi)</label>'+
+            '<label for="eval-man-note">Nota aggiuntiva della Commissione (non necessaria per le due causali esplicite di non ammissibilità)</label>'+
             '<textarea id="eval-man-note" rows="3" style="width:100%;margin:7px 0 14px;padding:10px;border:1px solid #c5d4e3;border-radius:8px" placeholder="Trascrivi fedelmente la nota del documento">'+esc(record.note||"")+'</textarea>'+
             '<label for="eval-man-reason">Motivo tecnico del recupero manuale</label>'+
             '<textarea id="eval-man-reason" rows="2" style="width:100%;margin:7px 0 14px;padding:10px;border:1px solid #c5d4e3;border-radius:8px" placeholder="Es. PDF salvato da visualizzatore che ha perso i campi, punteggio visibile nel documento"></textarea>'+
@@ -5154,7 +5154,9 @@
             var negative=$("eval-man-score-row").style.display==="none";
             if(!negative&&!score){note("Per un candidato idoneo il punteggio deve essere riportato dal documento",true);return;}
             var noteCommission=$("eval-man-note").value.trim();
-            if(negative&&!noteCommission){note("Per non idonei o esclusi è necessaria la motivazione della commissione",true);return;}
+            var causaCompleta=select.value==="CANDIDATO NON AMMISSIBILE - REQUISITO ENTE NON SODDISFATTO"||
+               select.value==="CANDIDATO NON AMMISSIBILE - REQUISITI GENERALI NON SODDISFATTI";
+             if(negative&&!noteCommission&&!causaCompleta){note("Per questo esito negativo è necessaria la nota della Commissione",true);return;}
             var reason=$("eval-man-reason").value.trim();
             if(reason.length<10||!$("eval-man-verified").checked){
               note("Indica il motivo tecnico e conferma la verifica della documentazione",true);return;
